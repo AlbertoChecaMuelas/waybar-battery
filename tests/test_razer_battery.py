@@ -238,3 +238,78 @@ def test_detect_charging_drop_resets_grace_immediately(razer, prev_level_path, m
     assert razer._detect_charging(55) is True
     monkeypatch.setattr(razer.time, "time", lambda: base + 20)
     assert razer._detect_charging(50) is False
+
+
+def test_detect_charging_bogus_level_zero_returns_false_and_does_not_write_state(
+    razer, prev_level_path
+):
+    assert razer._detect_charging(0) is False
+    assert not prev_level_path.exists()
+
+
+def test_detect_charging_bogus_level_negative_returns_false_and_does_not_write_state(
+    razer, prev_level_path
+):
+    assert razer._detect_charging(-1) is False
+    assert not prev_level_path.exists()
+
+
+def test_detect_charging_bogus_level_does_not_clobber_existing_state(
+    razer, prev_level_path
+):
+    prev_level_path.write_text(json.dumps({"prev": 49, "last_rise": 0}))
+
+    assert razer._detect_charging(0) is False
+
+    state = json.loads(prev_level_path.read_text())
+    assert state == {"prev": 49, "last_rise": 0}
+
+
+def test_detect_charging_wake_from_sleep_does_not_trigger_charging(
+    razer, prev_level_path
+):
+    """Mouse sleeping reports level=0; waking up reports the real level.
+    Without the bogus-level guard, the 0 -> 49 jump would falsely look
+    like a charge rise and show the charging icon for the grace window.
+    """
+    assert razer._detect_charging(0) is False
+    assert razer._detect_charging(49) is False
+    state = json.loads(prev_level_path.read_text())
+    assert state["prev"] == 49
+    assert state["last_rise"] == 0
+
+
+def test_detect_charging_stale_prev_zero_does_not_trigger_charging(
+    tmp_state_dir, razer, prev_level_path
+):
+    """A state file left over from a sleeping-mouse poll (prev=0) must
+    not turn the next valid reading into a charge rise.
+    """
+    prev_level_path.write_text(json.dumps({"prev": 0, "last_rise": 0}))
+
+    assert razer._detect_charging(49) is False
+
+    state = json.loads(prev_level_path.read_text())
+    assert state["prev"] == 49
+    assert state["last_rise"] == 0
+
+
+def test_detect_charging_sleep_during_grace_does_not_extend_charging(
+    razer, prev_level_path, monkeypatch
+):
+    """If the mouse goes to sleep mid-charge, the bogus level must not
+    clear state and must not artificially extend the grace window.
+    """
+    base = 1_700_000_000.0
+    monkeypatch.setattr(razer.time, "time", lambda: base)
+    razer._detect_charging(50)
+    monkeypatch.setattr(razer.time, "time", lambda: base + 10)
+    razer._detect_charging(55)
+    assert razer._detect_charging(55) is True
+
+    monkeypatch.setattr(razer.time, "time", lambda: base + 20)
+    assert razer._detect_charging(0) is False
+
+    state = json.loads(prev_level_path.read_text())
+    assert state["prev"] == 55
+    assert state["last_rise"] == base + 10

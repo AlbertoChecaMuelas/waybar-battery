@@ -76,14 +76,24 @@ def _detect_charging(level):
     Returns True when the level has risen within the last
     CHARGING_GRACE_SECONDS seconds. A drop resets the grace window
     immediately, so unplugging is reflected without delay.
+
+    Bogus levels (0, -1) from a sleeping mouse are ignored: we return
+    False and leave state untouched, so a wake-up from sleep (level
+    rising from 0 to the real value) does not look like a charge rise.
+    A stale prev=0 from a previous run is also skipped, so the rise
+    check only fires against a known-good baseline.
     """
+    if level <= 0:
+        return False
+
     state = _read_prev_state()
     now = time.time()
 
-    if state["prev"] is not None:
-        if level > state["prev"]:
+    prev = state["prev"]
+    if prev is not None and prev > 0:
+        if level > prev:
             state["last_rise"] = now
-        elif level < state["prev"]:
+        elif level < prev:
             state["last_rise"] = 0
 
     state["prev"] = level
